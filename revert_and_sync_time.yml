@@ -1,0 +1,59 @@
+---
+- name: Revert Snapshot
+  hosts: host_machine
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Revert rhel10 VM to the specified snapshot
+      ansible.builtin.command:
+        cmd: virsh snapshot-revert rhel10 snapshot
+      when: revert_target | default('all') in ['rhel10', 'all']
+      register: revert_rhel
+      changed_when: revert_rhel.rc == 0
+
+    - name: Ensure rhel10 VM is started
+      community.libvirt.virt:
+        name: rhel10
+        state: running
+      when: revert_target | default('all') in ['rhel10', 'all']
+
+    - name: Revert rocky10 VM to the specified snapshot
+      ansible.builtin.command:
+        cmd: virsh snapshot-revert rocky10 snapshot1
+      when: revert_target | default('all') in ['rocky10', 'all']
+      register: revert_rocky
+      changed_when: revert_rocky.rc == 0
+
+    - name: Ensure rocky10 VM is started
+      community.libvirt.virt:
+        name: rocky10
+        state: running
+      when: revert_target | default('all') in ['rocky10', 'all']
+
+- name: Sync Time within VM
+  hosts: >-
+    {% if revert_target | default('all') == 'rhel10' %}rhel10_vm
+    {% elif revert_target | default('all') == 'rocky10' %}rocky10_vm
+    {% else %}rhel10_vm,rocky10_vm{% endif %}
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Wait for SSH to become available
+      ansible.builtin.wait_for_connection:
+        delay: 5
+        timeout: 120
+
+    - name: Restart chronyd service
+      ansible.builtin.systemd:
+        name: chronyd
+        state: restarted
+
+    - name: Fire chronyc makestep
+      ansible.builtin.command:
+        cmd: chronyc makestep
+      register: chrony_result
+      changed_when: "'200 OK' in chrony_result.stdout"
+
+    - name: Show chrony result
+      ansible.builtin.debug:
+        var: chrony_result.stdout
